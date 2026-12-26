@@ -56,7 +56,7 @@ internal sealed class DictionaryApp : IDisposable
     internal DictionaryApp(Application application)
     {
         _application = application;
-        _audio = new PronunciationPlayer(_youdao);
+        _audio = new PronunciationPlayer(_youdao.GetAudioAsync);
         _mouse = new MouseHook();
         _mouse.OutsideInput += () =>
         {
@@ -71,8 +71,8 @@ internal sealed class DictionaryApp : IDisposable
 
         _popup.Pronounce += accent =>
         {
-            if (_visibleWord is { } word)
-                _audio.Play(word.Text, accent);
+            if (_visibleWord is not null)
+                _audio.Play(accent);
         };
         _dismissTimer.Tick += (_, _) => CheckDismissal();
 
@@ -120,12 +120,10 @@ internal sealed class DictionaryApp : IDisposable
 
             _sourceWindow = hit.Root;
             _visibleWord = selected;
+            _audio.Prepare(selected.Text, _autoPronounce);
             _popup.Open(selected, hit.Point);
             _mouse.PopupHandle = _popup.Handle;
             _dismissTimer.Start();
-
-            if (_autoPronounce)
-                _audio.Play(selected.Text, Accent.American);
 
             try
             {
