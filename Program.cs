@@ -3,11 +3,13 @@ using System.ComponentModel;
 using SystemIcons = System.Drawing.SystemIcons;
 using System.IO;
 using System.Net.Http;
+using System.Security;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Forms = System.Windows.Forms;
 
 namespace DoubleClickDictionary;
@@ -37,6 +39,9 @@ internal static class Program
 
 internal sealed class DictionaryApp : IDisposable
 {
+    private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupValue = "DoubleClickDictionary";
+
     private readonly Application _application;
     private readonly SelectedWordReader _selection = new();
     private readonly YoudaoClient _youdao = new();
@@ -91,11 +96,58 @@ internal sealed class DictionaryApp : IDisposable
 
         var auto = new Forms.ToolStripMenuItem("自动播放美音") { CheckOnClick = true, Checked = true };
         auto.CheckedChanged += (_, _) => _autoPronounce = auto.Checked;
+        var startup = new Forms.ToolStripMenuItem("开机自动启动");
+        _trayMenu.Opening += (_, _) =>
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(StartupKey);
+                startup.Checked = key?.GetValue(StartupValue) is string;
+                startup.Enabled = true;
+            }
+            catch (Exception error) when (error is UnauthorizedAccessException or SecurityException or IOException)
+            {
+                startup.Enabled = false;
+            }
+        };
+        startup.Click += (_, _) => ToggleStartup(startup);
         var exit = new Forms.ToolStripMenuItem("退出");
         exit.Click += (_, _) => _application.Shutdown();
-        _trayMenu.Items.AddRange([pause, auto, new Forms.ToolStripSeparator(), exit]);
+        _trayMenu.Items.AddRange([pause, auto, startup, new Forms.ToolStripSeparator(), exit]);
         _tray.ContextMenuStrip = _trayMenu;
         _tray.Visible = true;
+    }
+
+    private static void ToggleStartup(Forms.ToolStripMenuItem startup)
+    {
+        try
+        {
+            if (startup.Checked)
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(StartupKey, writable: true);
+                key?.DeleteValue(StartupValue, throwOnMissingValue: false);
+                startup.Checked = false;
+                return;
+            }
+
+            var executable = Environment.ProcessPath ?? throw new IOException("无法确定程序路径。");
+            var command = $"\"{executable}\"";
+            if (string.Equals(Path.GetFileName(executable), "dotnet.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                var assemblyPath = Path.GetFullPath(Environment.GetCommandLineArgs()[0]);
+                command += $" \"{assemblyPath}\"";
+            }
+            if (command.Length > 260)
+                throw new IOException("程序路径过长，请将程序移到路径较短的文件夹中。");
+
+            using var runKey = Registry.CurrentUser.CreateSubKey(StartupKey);
+            runKey.SetValue(StartupValue, command, RegistryValueKind.String);
+            startup.Checked = true;
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or SecurityException or IOException)
+        {
+            MessageBox.Show($"无法更改开机自动启动设置。\n{error.Message}", "双击查词", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void Queue(Action action)
